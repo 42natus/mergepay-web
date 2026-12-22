@@ -51,6 +51,34 @@ export class ApiValidationError extends Error {
   }
 }
 
+/** Extract a display message and categorize the error type from an API error. */
+export interface SettlementErrorInfo {
+  message: string;
+  /** 'user_declined' | 'network' | 'unknown' */
+  kind: "user_declined" | "network" | "unknown";
+}
+
+/** Extract a display message and categorize the error type from an API error. */
+export function getSettlementErrorInfo(error: unknown): SettlementErrorInfo {
+  if (isAbortError(error)) return { message: "", kind: "unknown" };
+  if (error instanceof ApiRequestError) {
+    const { status, code, message } = error;
+    // Client errors (4xx) with specific codes can be user-facing
+    if (status >= 400 && status < 500) {
+      if (code === "user_declined" || code === "insufficient_funds") {
+        return { message, kind: "user_declined" as const };
+      }
+      return { message, kind: "unknown" as const };
+    }
+    // 5xx or network errors
+    return { message, kind: "network" as const };
+  }
+  if (error instanceof Error) {
+    return { message: error.message, kind: "unknown" };
+  }
+  return { message: GENERIC_ERROR_MESSAGE, kind: "unknown" };
+}
+
 /** True for intentional cancellations (React Query unmount/refetch aborts). */
 export function isAbortError(error: unknown): boolean {
   return (

@@ -8,7 +8,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { api, getInviteByCode } from "./api";
-import { ApiRequestError, handleApiError } from "./errorHandler";
+import { ApiRequestError, handleApiError, getSettlementErrorInfo } from "./errorHandler";
 import { toast } from "sonner";
 import { isAmbiguousSubmissionError } from "./stellar/transactions";
 import { useAuth } from "./auth-store";
@@ -1104,6 +1104,12 @@ export function useSettleExpense(groupId?: string) {
           qc.setQueryData(queryKey, queryData);
         }
       }
+      const info = getSettlementErrorInfo(_err);
+      if (info.kind !== "unknown") {
+        toast.error(info.message);
+      } else {
+        toast.error("Settlement submission failed. Please try again.");
+      }
     },
 
     onSettled: () => {
@@ -1124,7 +1130,17 @@ export function useBulkSettle(groupId: string) {
     mutationFn: (data: BulkSettleRequest) =>
       api.bulkSettleExpenses(groupId, data),
     onSuccess: (_data, vars) => track("bulk_settlement_submitted", { expenseCount: vars.expenseIds.length }),
-    onError: (err) => track("bulk_settlement_failed", { errorCode: telemetryErrorCode(err) }),
+    onError: (err) => {
+      const info = getSettlementErrorInfo(err);
+      if (info.kind === "user_declined") {
+        toast.error(`Bulk settlement declined: ${info.message}`);
+      } else if (info.kind === "network") {
+        toast.error("Network error. Bulk settlement failed. Please try again.");
+      } else {
+        toast.error("Bulk settlement failed. Please try again.");
+      }
+      track("bulk_settlement_failed", { errorCode: telemetryErrorCode(err) });
+    },
   });
 }
 
@@ -1132,6 +1148,16 @@ export function useCreateSettlement(groupId: string) {
   return useMutation({
     mutationFn: (data: CreateSettlementRequest) =>
       api.createSettlement(groupId, data),
+    onError: (err) => {
+      const info = getSettlementErrorInfo(err);
+      if (info.kind === "user_declined") {
+        toast.error(`Settlement declined: ${info.message}`);
+      } else if (info.kind === "network") {
+        toast.error("Network error. Settlement failed. Please check your connection.");
+      } else {
+        toast.error("Settlement failed. Please try again.");
+      }
+    },
   });
 }
 

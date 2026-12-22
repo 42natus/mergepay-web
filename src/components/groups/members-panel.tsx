@@ -20,10 +20,12 @@ import { GroupQRCode } from "./GroupQRCode";
 import { GroupInviteModal } from "./GroupInviteModal";
 import {
   useArchiveGroup,
+  useBalances,
   useLeaveGroup,
   useUpdateMemberRole,
   useRemoveMember,
 } from "@/lib/queries";
+import { canManageMembers, isLastAdmin, getMemberRole, hasAnyAdmin } from "@/lib/group-utils";
 import { handleApiError } from "@/lib/errorHandler";
 import { Timestamp } from "@/components/timestamp";
 import type { GroupDetail, Role } from "@/lib/types";
@@ -57,6 +59,7 @@ export function MembersPanel({
   const leave = useLeaveGroup(detail.group.id);
   const updateRole = useUpdateMemberRole(detail.group.id);
   const removeMember = useRemoveMember(detail.group.id);
+  const balances = useBalances(detail.group.id);
   const isAdmin = detail.yourRole === "admin";
   const [pending, setPending] = useState<PendingConfirm>(null);
   // Polite live region: screen readers hear the outcome of role and removal
@@ -106,6 +109,43 @@ export function MembersPanel({
   }
 
   async function handleRemoveMember(memberId: string, memberName: string) {
+    const member = detail.members.find((m) => m.id === memberId);
+    if (!member) return;
+
+    // Check if removing this member would leave the group without admins
+    if (isLastAdmin(detail, memberId)) {
+      toast.error(
+        "Cannot remove the last admin. Assign a new admin before removing this member."
+      );
+      announce("Cannot remove the last admin");
+      return;
+    }
+
+    // Check if the member has a non-zero outstanding balance
+    const memberBalance = balances.data?.balances.find(
+      (b) => b.userId === member.userId
+    );
+    const hasOutstandingBalance =
+      memberBalance?.net && parseFloat(memberBalance.net) !== 0;
+
+    if (hasOutstandingBalance) {
+      const balanceStr =
+        parseFloat(memberBalance.net) > 0
+          ? `${memberBalance.net} (owed to you)`
+          : `-${Math.abs(
+              parseFloat(memberBalance.net)
+            )} (you owe this)`;
+      if (
+        window.confirm(
+          `${memberName} has an outstanding balance of ${balanceStr}. They are involved in 0 open expenses. Remove anyway?`
+        )
+      ) {
+        // proceed with removal
+      } else {
+        return;
+      }
+    }
+
     try {
       await removeMember.mutateAsync(memberId);
       setPending(null);
